@@ -58,14 +58,17 @@ jobs:
       - name: Bundle license
         run: |
           cp COPYING /opt/ps2dev/packages/world/ps2gl/COPYING
+          cp COPYING /opt/ps2dev/packages/world/ps2glut/COPYING
 
       - name: Package
-        run: (cd /opt/ps2dev/packages/world/ps2gl && zip -qr "$GITHUB_WORKSPACE/ps2gl-${GITHUB_REF_NAME}.zip" .)
+        run: |
+          (cd /opt/ps2dev/packages/world/ps2gl && zip -qr "$GITHUB_WORKSPACE/ps2gl-${GITHUB_REF_NAME}.zip" .)
+          (cd /opt/ps2dev/packages/world/ps2glut && zip -qr "$GITHUB_WORKSPACE/ps2glut-${GITHUB_REF_NAME}.zip" .)
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" ps2gl-*.zip
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" ps2gl-*.zip ps2glut-*.zip
 
       - name: Update API docs
         if: startsWith(github.ref, 'refs/tags/')
