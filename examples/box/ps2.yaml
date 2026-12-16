@@ -1,0 +1,10 @@
+project: ps2gl-box
+
+targets:
+  - name: box
+    type: ee
+    sources:
+      - box.cpp
+      - ../shared_code/text_stuff.cpp
+    include_dirs: [../shared_code]
+    libs: [ps2glut, ps2gl, pad]
