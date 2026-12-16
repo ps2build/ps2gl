@@ -24,7 +24,7 @@ jobs:
       - uses: ps2build/setup-sdk@aa8619b0ee7f611b5497cba7aab1c054ad0f738b
         with:
           ps2dev: /opt/ps2dev
-          components: toolchain,cmake,ninja,sdk-core
+          components: toolchain,tools,vcl,cmake,ninja,sdk-core
 
       - name: Build and install ps2stuff
         env:
@@ -35,9 +35,6 @@ jobs:
             -DCMAKE_INSTALL_PREFIX=/opt/ps2dev/packages/world/ps2stuff
           cmake --build ps2stuff/build
           cmake --install ps2stuff/build
-
-      - name: Add dvp to PATH
-        run: echo "/opt/ps2dev/toolchain/dvp/bin" >> "$GITHUB_PATH"
 
       - name: Configure
         env:

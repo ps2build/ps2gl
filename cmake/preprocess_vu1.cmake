@@ -1,5 +1,5 @@
 # VU1 preprocessing script - Simplified version
-# Usage: cmake -D INPUT=<input> -D OUTPUT=<output> -D STEP=<step> -D SOURCE_DIR=<dir> -D COMPILER=<cc> -D MEM_HEADER=<header> -D GASP_TOOL=<masp> -P preprocess_vu1.cmake
+# Usage: cmake -D INPUT=<input> -D OUTPUT=<output> -D STEP=<step> -D SOURCE_DIR=<dir> -D COMPILER=<cc> [-D COMPILER_FLAGS=<flags>] -D MEM_HEADER=<header> -D GASP_TOOL=<masp> -P preprocess_vu1.cmake
 
 if(STEP STREQUAL "pp1")
     # Step 1: Clean up C preprocessor directives and fix .include paths
@@ -55,7 +55,7 @@ elseif(STEP STREQUAL "pp4")
 
     # Use -x assembler-with-cpp to force GCC to preprocess .vcl files as assembly
     execute_process(
-        COMMAND "${COMPILER}" -E -P -w -x assembler-with-cpp -I"${SOURCE_DIR}/vu1" -imacros "${MEM_HEADER}" "${INPUT}"
+        COMMAND "${COMPILER}" ${COMPILER_FLAGS} -E -P -w -x assembler-with-cpp -I"${SOURCE_DIR}/vu1" -imacros "${MEM_HEADER}" "${INPUT}"
         RESULT_VARIABLE result
         OUTPUT_VARIABLE output
         ERROR_VARIABLE error
