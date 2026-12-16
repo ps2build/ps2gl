@@ -262,7 +262,7 @@ void CBaseRenderer::AddVu1RendererContext(CVifSCDmaPacket& packet, GLenum primTy
         unsigned int bfc_word;
         asm(" ## nop ## "
             : "=r"(bfc_word)
-            : "0"(bfc_mult));
+            : "0"(__builtin_bit_cast(unsigned int, bfc_mult)));
         bool do_culling = drawContext.GetDoCullFace() && (primType > GL_LINE_STRIP);
         packet += bfc_word | (unsigned int)do_culling << 5;
 
