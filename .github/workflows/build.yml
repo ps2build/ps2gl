@@ -10,39 +10,38 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Checkout ps2stuff
-        uses: actions/checkout@v4
-        with:
-          repository: ps2build/ps2stuff
-          path: ps2stuff
-
       - uses: ps2build/setup-sdk@aa8619b0ee7f611b5497cba7aab1c054ad0f738b
         with:
           ps2dev: /opt/ps2dev
-          components: toolchain,tools,vcl,cmake,ninja,sdk-core
+          components: toolchain,llvm-toolchain,tools,vcl,cmake,ninja,sdk-core
 
-      - name: Build and install ps2stuff
+      - name: Fetch ps2stuff package
         env:
-          PS2DEV: /opt/ps2dev
+          PS2STUFF_TAG: v1.0.0
         run: |
-          cmake -S ps2stuff -B ps2stuff/build -G Ninja \
-            -DCMAKE_MAKE_PROGRAM=/opt/ps2dev/tools/ninja \
-            -DCMAKE_INSTALL_PREFIX=/opt/ps2dev/packages/world/ps2stuff
-          cmake --build ps2stuff/build
-          cmake --install ps2stuff/build
+          base="https://github.com/ps2build/ps2stuff/releases/download/$PS2STUFF_TAG"
+          for pair in packages:gcc packages-llvm:llvm; do
+            set="${pair%%:*}"
+            toolchain="${pair##*:}"
+            archive="$RUNNER_TEMP/ps2stuff-$toolchain.zip"
+            curl -fsSL "$base/ps2stuff-$PS2STUFF_TAG-$toolchain.zip" -o "$archive"
+            dest="/opt/ps2dev/$set/world/ps2stuff"
+            mkdir -p "$dest"
+            unzip -o -q "$archive" -d "$dest"
+            rm -f "$archive"
+          done
 
-      - name: Configure
-        env:
-          PS2DEV: /opt/ps2dev
+      - name: Build and install
         run: |
-          cmake -S . -B build -G Ninja \
-            -DCMAKE_MAKE_PROGRAM=/opt/ps2dev/tools/ninja \
-            -DCMAKE_INSTALL_PREFIX=/opt/ps2dev/packages/world/ps2gl \
-            -DBUILD_GLUT=ON \
-            -DBUILD_EXAMPLES=OFF
-
-      - name: Build
-        run: cmake --build build
-
-      - name: Install
-        run: cmake --install build
+          for pair in packages:gcc packages-llvm:llvm; do
+            set="${pair%%:*}"
+            toolchain="${pair##*:}"
+            cmake -S . -B "build-$toolchain" -G Ninja \
+              -DCMAKE_MAKE_PROGRAM=/opt/ps2dev/tools/ninja \
+              -DCMAKE_TOOLCHAIN_FILE="/opt/ps2dev/cmake/ps2-ee-$toolchain.cmake" \
+              -DCMAKE_INSTALL_PREFIX="/opt/ps2dev/$set/world/ps2gl" \
+              -DBUILD_GLUT=ON \
+              -DBUILD_EXAMPLES=OFF
+            cmake --build "build-$toolchain"
+            cmake --install "build-$toolchain"
+          done
