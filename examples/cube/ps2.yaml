@@ -1,0 +1,7 @@
+project: ps2gl-cube
+targets:
+  - name: cube
+    type: ee
+    sources:
+      - cube.cpp
+    libs: [ps2gl, pad]
