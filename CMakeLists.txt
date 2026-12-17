@@ -96,63 +96,23 @@ set(RENDERERS
     scei
 )
 
-# Diagnostic build option: skip the .vcl -> .vsm half of the pipeline
-# and assemble the in-tree Sony reference VSMs (vu1/sce_<X>_vcl.vsm)
-# directly with dvp-as.  Lets us isolate "openvcl produces wrong VSMs"
-# from "ps2gl host-side bug" -- if a sample that renders blank with the
-# openvcl-built library renders correctly with this option ON, the
-# fault is in openvcl's output (or our preprocessing) rather than in
-# ps2gl itself.
-option(PS2GL_USE_SCE_VSM
-    "Bypass the .vcl pipeline; assemble vu1/sce_<X>_vcl.vsm directly"
-    OFF)
+# VU1 tools from the ps2build SDK: masp (tools), vcl (vcl) and dvp-as
+# (tools). The build fails when one is missing, so that a library is
+# never installed without its VU1 renderers.
+find_program(MASP_TOOL masp HINTS "${PS2_SDK_ROOT}/tools")
+find_program(VCL_TOOL vcl HINTS "${PS2_SDK_ROOT}/vcl")
+find_program(DVP_AS_TOOL dvp-as HINTS "${PS2_SDK_ROOT}/tools")
+foreach(_tool MASP_TOOL VCL_TOOL DVP_AS_TOOL)
+    if(NOT ${_tool})
+        message(FATAL_ERROR "${_tool} not found. Install the tools and vcl components of the ps2build SDK.")
+    endif()
+endforeach()
 
-# Per-renderer override list: even when PS2GL_USE_SCE_VSM=OFF (the default
-# open-source pipeline), force these specific renderers to assemble from
-# Sony's reference VSMs.  Used to ship a working build while individual
-# openvcl-emitted shaders are still being debugged.
-#
-# As of 2026-05-12 the residual openvcl bug is in `general_quad`'s
-# lighting section: lesson04 / lesson05 render correctly because they
-# route to the simpler `general_pv_diff_quad` shader (single light, no
-# specular), but box.elf enables specular and routes to `general_quad`,
-# where the colors come out wrong such that the cube is invisible.
-# Default the override to include `general_quad` until that's fixed.
-set(PS2GL_USE_SCE_VSM_FOR "general_quad"
-    CACHE STRING
-    "Semicolon-separated list of renderer names to force-use Sony's reference VSM for, even when PS2GL_USE_SCE_VSM=OFF")
-
-# Check for VU1 tools availability
-# Prefer open-source tools (openvcl + masp) over proprietary ones (vcl + gasp)
-find_program(OPENVCL_FOUND openvcl)
-find_program(MASP_FOUND masp)
-find_program(VCL_FOUND vcl)
-find_program(GASP_FOUND gasp)
-find_program(DVP_AS_FOUND dvp-as)
-
-# Determine which tools to use
-if(PS2GL_USE_SCE_VSM AND DVP_AS_FOUND)
-    # SCE-VSM bypass: only dvp-as is required; the .vcl -> .vsm half of
-    # the pipeline is skipped and we assemble Sony's reference VSMs
-    # directly.  Treat VU1_TOOLS_AVAILABLE as TRUE so the foreach loop
-    # produces .vo files (it just takes the bypass branch below).
-    set(VU1_TOOLS_AVAILABLE TRUE)
-    set(VCL_TOOL "")
-    set(GASP_TOOL "")
-    message(STATUS "PS2GL_USE_SCE_VSM=ON - using vu1/sce_<X>_vcl.vsm directly (dvp-as only)")
-elseif(OPENVCL_FOUND AND MASP_FOUND AND DVP_AS_FOUND)
-    set(VU1_TOOLS_AVAILABLE TRUE)
-    set(VCL_TOOL ${OPENVCL_FOUND})
-    set(GASP_TOOL ${MASP_FOUND})
-    message(STATUS "VU1 tools found - using open-source tools (openvcl + masp)")
-elseif(VCL_FOUND AND GASP_FOUND AND DVP_AS_FOUND)
-    set(VU1_TOOLS_AVAILABLE TRUE)
-    set(VCL_TOOL ${VCL_FOUND})
-    set(GASP_TOOL ${GASP_FOUND})
-    message(STATUS "VU1 tools found - using proprietary tools (vcl + gasp)")
-else()
-    set(VU1_TOOLS_AVAILABLE FALSE)
-    message(STATUS "VU1 tools not found - will use pre-built VU1 objects from source tree")
+# Step 4 runs the C compiler as a preprocessor. Clang from the LLVM
+# toolchain has no default target, so give it one.
+set(VU1_CPP_FLAGS "")
+if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+    set(VU1_CPP_FLAGS "--target=mips64r5900el-ps2-elf")
 endif()
 
 # VU1 preprocessing rules
@@ -162,74 +122,12 @@ endif()
 set(VU1_OBJECTS)
 foreach(RENDERER ${RENDERERS})
     set(VCL_SOURCE "${CMAKE_SOURCE_DIR}/vu1/${RENDERER}.vcl")
-    set(VO_SOURCE "${CMAKE_SOURCE_DIR}/vu1/${RENDERER}.vo")
     set(PP1_FILE "${CMAKE_BINARY_DIR}/vu1/${RENDERER}_pp1.vcl")
     set(PP2_FILE "${CMAKE_BINARY_DIR}/vu1/${RENDERER}_pp2.vcl")
     set(PP3_FILE "${CMAKE_BINARY_DIR}/vu1/${RENDERER}_pp3.vcl")
     set(PP4_FILE "${CMAKE_BINARY_DIR}/vu1/${RENDERER}_pp4.vcl")
     set(VSM_FILE "${CMAKE_BINARY_DIR}/vu1/${RENDERER}_vcl.vsm")
     set(VO_FILE "${CMAKE_BINARY_DIR}/vu1/${RENDERER}.vo")
-
-    if(NOT VU1_TOOLS_AVAILABLE)
-        # Use pre-built .vo file from source tree
-        if(EXISTS ${VO_SOURCE})
-            message(STATUS "Using pre-built VU1 object: ${RENDERER}.vo")
-            add_custom_command(
-                OUTPUT ${VO_FILE}
-                COMMAND ${CMAKE_COMMAND} -E copy ${VO_SOURCE} ${VO_FILE}
-                DEPENDS ${VO_SOURCE}
-                COMMENT "Copying pre-built VU1 object: ${RENDERER}.vo"
-            )
-            list(APPEND VU1_OBJECTS ${VO_FILE})
-        else()
-            message(WARNING "Pre-built VU1 object not found: ${VO_SOURCE}")
-        endif()
-        continue()
-    endif()
-
-    # Decide whether this renderer should use Sony's reference VSM:
-    # either PS2GL_USE_SCE_VSM is ON globally, OR this renderer name is
-    # in the per-renderer override list PS2GL_USE_SCE_VSM_FOR.
-    set(_use_sce_for_this OFF)
-    if(PS2GL_USE_SCE_VSM)
-        set(_use_sce_for_this ON)
-    elseif(PS2GL_USE_SCE_VSM_FOR)
-        list(FIND PS2GL_USE_SCE_VSM_FOR ${RENDERER} _override_idx)
-        if(NOT _override_idx EQUAL -1)
-            set(_use_sce_for_this ON)
-            message(STATUS "Per-renderer SCE-VSM override: ${RENDERER}")
-        endif()
-    endif()
-
-    if(_use_sce_for_this)
-        # Bypass the .vcl pipeline entirely; assemble the in-tree Sony
-        # reference VSM directly.  scei's reference uses a different
-        # naming convention (`scei_vcl.vsm`, no `sce_` prefix), so
-        # special-case it.
-        if(RENDERER STREQUAL "scei")
-            set(SCE_VSM_SOURCE "${CMAKE_SOURCE_DIR}/vu1/scei_vcl.vsm")
-        else()
-            set(SCE_VSM_SOURCE "${CMAKE_SOURCE_DIR}/vu1/sce_${RENDERER}_vcl.vsm")
-        endif()
-
-        if(EXISTS ${SCE_VSM_SOURCE})
-            add_custom_command(
-                OUTPUT ${VO_FILE}
-                COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/vu1
-                COMMAND ${DVP_AS_FOUND} -o ${VO_FILE} ${SCE_VSM_SOURCE}
-                DEPENDS ${SCE_VSM_SOURCE}
-                COMMENT "SCE-VSM bypass: dvp-as ${SCE_VSM_SOURCE} -> ${RENDERER}.vo"
-            )
-            set_source_files_properties(${VO_FILE} PROPERTIES
-                EXTERNAL_OBJECT TRUE
-                GENERATED TRUE
-            )
-            list(APPEND VU1_OBJECTS ${VO_FILE})
-        else()
-            message(WARNING "PS2GL_USE_SCE_VSM=ON but ${SCE_VSM_SOURCE} not found; skipping ${RENDERER}")
-        endif()
-        continue()
-    endif()
 
     # Step 1: .vcl -> _pp1.vcl (remove #include, #define, fix .include paths)
     add_custom_command(
@@ -240,12 +138,12 @@ foreach(RENDERER ${RENDERERS})
         COMMENT "Preprocessing step 1: ${RENDERER}.vcl -> ${RENDERER}_pp1.vcl"
     )
 
-    # Step 2: _pp1.vcl -> _pp2.vcl (gasp/masp preprocessor)
+    # Step 2: _pp1.vcl -> _pp2.vcl (masp)
     add_custom_command(
         OUTPUT ${PP2_FILE}
-        COMMAND ${CMAKE_COMMAND} -D INPUT=${PP1_FILE} -D OUTPUT=${PP2_FILE} -D STEP=pp2 -D SOURCE_DIR=${CMAKE_SOURCE_DIR} -D GASP_TOOL=${GASP_TOOL} -P ${CMAKE_SOURCE_DIR}/cmake/preprocess_vu1.cmake
+        COMMAND ${CMAKE_COMMAND} -D INPUT=${PP1_FILE} -D OUTPUT=${PP2_FILE} -D STEP=pp2 -D SOURCE_DIR=${CMAKE_SOURCE_DIR} -D GASP_TOOL=${MASP_TOOL} -P ${CMAKE_SOURCE_DIR}/cmake/preprocess_vu1.cmake
         DEPENDS ${PP1_FILE} ${CMAKE_SOURCE_DIR}/cmake/preprocess_vu1.cmake
-        COMMENT "Preprocessing step 2: ${RENDERER}_pp1.vcl -> ${RENDERER}_pp2.vcl (${GASP_TOOL})"
+        COMMENT "Preprocessing step 2: ${RENDERER}_pp1.vcl -> ${RENDERER}_pp2.vcl (masp)"
     )
 
     # Step 3: _pp2.vcl -> _pp3.vcl (array notation conversion)
@@ -261,31 +159,31 @@ foreach(RENDERER ${RENDERERS})
     if(RENDERER STREQUAL "indexed")
         add_custom_command(
             OUTPUT ${PP4_FILE}
-            COMMAND ${CMAKE_COMMAND} -D INPUT=${PP3_FILE} -D OUTPUT=${PP4_FILE} -D STEP=pp4 -D SOURCE_DIR=${CMAKE_SOURCE_DIR} -D COMPILER=${CMAKE_C_COMPILER} -D MEM_HEADER=${CMAKE_SOURCE_DIR}/vu1/vu1_mem_indexed.h -P ${CMAKE_SOURCE_DIR}/cmake/preprocess_vu1.cmake
+            COMMAND ${CMAKE_COMMAND} -D INPUT=${PP3_FILE} -D OUTPUT=${PP4_FILE} -D STEP=pp4 -D SOURCE_DIR=${CMAKE_SOURCE_DIR} -D COMPILER=${CMAKE_C_COMPILER} -D "COMPILER_FLAGS=${VU1_CPP_FLAGS}" -D MEM_HEADER=${CMAKE_SOURCE_DIR}/vu1/vu1_mem_indexed.h -P ${CMAKE_SOURCE_DIR}/cmake/preprocess_vu1.cmake
             DEPENDS ${PP3_FILE} ${CMAKE_SOURCE_DIR}/vu1/vu1_mem_indexed.h ${CMAKE_SOURCE_DIR}/cmake/preprocess_vu1.cmake
             COMMENT "Preprocessing step 4: ${RENDERER}_pp3.vcl -> ${RENDERER}_pp4.vcl (indexed memory layout)"
         )
     else()
         add_custom_command(
             OUTPUT ${PP4_FILE}
-            COMMAND ${CMAKE_COMMAND} -D INPUT=${PP3_FILE} -D OUTPUT=${PP4_FILE} -D STEP=pp4 -D SOURCE_DIR=${CMAKE_SOURCE_DIR} -D COMPILER=${CMAKE_C_COMPILER} -D MEM_HEADER=${CMAKE_SOURCE_DIR}/vu1/vu1_mem_linear.h -P ${CMAKE_SOURCE_DIR}/cmake/preprocess_vu1.cmake
+            COMMAND ${CMAKE_COMMAND} -D INPUT=${PP3_FILE} -D OUTPUT=${PP4_FILE} -D STEP=pp4 -D SOURCE_DIR=${CMAKE_SOURCE_DIR} -D COMPILER=${CMAKE_C_COMPILER} -D "COMPILER_FLAGS=${VU1_CPP_FLAGS}" -D MEM_HEADER=${CMAKE_SOURCE_DIR}/vu1/vu1_mem_linear.h -P ${CMAKE_SOURCE_DIR}/cmake/preprocess_vu1.cmake
             DEPENDS ${PP3_FILE} ${CMAKE_SOURCE_DIR}/vu1/vu1_mem_linear.h ${CMAKE_SOURCE_DIR}/cmake/preprocess_vu1.cmake
             COMMENT "Preprocessing step 4: ${RENDERER}_pp3.vcl -> ${RENDERER}_pp4.vcl (linear memory layout)"
         )
     endif()
 
-    # Step 5: _pp4.vcl -> _vcl.vsm (vcl/openvcl compiler)
+    # Step 5: _pp4.vcl -> _vcl.vsm (vcl)
     add_custom_command(
         OUTPUT ${VSM_FILE}
-        COMMAND ${VCL_TOOL} -o${VSM_FILE} ${PP4_FILE}
+        COMMAND ${VCL_TOOL} -S -fpreprocessed -o ${VSM_FILE} ${PP4_FILE}
         DEPENDS ${PP4_FILE}
-        COMMENT "VCL compilation: ${RENDERER}_pp4.vcl -> ${RENDERER}_vcl.vsm (${VCL_TOOL})"
+        COMMENT "VCL compilation: ${RENDERER}_pp4.vcl -> ${RENDERER}_vcl.vsm"
     )
 
     # Step 6: _vcl.vsm -> .vo (dvp assembler)
     add_custom_command(
         OUTPUT ${VO_FILE}
-        COMMAND dvp-as -o ${VO_FILE} ${VSM_FILE}
+        COMMAND ${DVP_AS_TOOL} -o ${VO_FILE} ${VSM_FILE}
         DEPENDS ${VSM_FILE}
         COMMENT "DVP assembly: ${RENDERER}_vcl.vsm -> ${RENDERER}.vo"
     )
@@ -310,12 +208,12 @@ endif()
 # ============================================================================
 # For each renderer with a Sony reference VSM in `vu1/sce_<X>_vcl.vsm`,
 # add a CTest that compares its opcode histogram + label set against the
-# openvcl-produced `<build>/vu1/<X>_vcl.vsm`.  Used as a ratchet for the
+# vcl-produced `<build>/vu1/<X>_vcl.vsm`.  Used as a ratchet for the
 # eventual dual-pipe scheduler / specialization work: tests that don't
 # pass yet are marked WILL_FAIL so a renderer "going green" lights up
 # instead of breaking the build.
 find_package(Python3 COMPONENTS Interpreter)
-if(VU1_TOOLS_AVAILABLE AND Python3_Interpreter_FOUND)
+if(Python3_Interpreter_FOUND)
     enable_testing()
 
     set(VSM_DIFF_SCRIPT ${CMAKE_SOURCE_DIR}/cmake/vsm_diff.py)
@@ -333,11 +231,11 @@ if(VU1_TOOLS_AVAILABLE AND Python3_Interpreter_FOUND)
         add_test(NAME vsm_diff_${RENDERER}
                  COMMAND ${Python3_EXECUTABLE} ${VSM_DIFF_SCRIPT}
                          ${SCE_VSM} ${OVC_VSM})
-        # Building the openvcl output is a prerequisite.  CTest doesn't
+        # Building the vcl output is a prerequisite.  CTest doesn't
         # auto-build, so the user must run `cmake --build` first; the
         # FIXTURES_REQUIRED machinery would be overkill here.
         set_tests_properties(vsm_diff_${RENDERER} PROPERTIES
-            # Today openvcl produces neither pipe-paired nor multi-
+            # Today vcl produces neither pipe-paired nor multi-
             # specialised output, so the strict histogram check fails
             # for every renderer.  Mark them WILL_FAIL so a renderer
             # becoming equivalent shows up as XPASS instead of silently
