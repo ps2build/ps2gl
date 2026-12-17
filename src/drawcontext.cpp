@@ -842,7 +842,7 @@ void glCullFace(GLenum mode)
 
     mWarnIf(mode == GL_FRONT_AND_BACK, "GL_FRONT_AND_BACK culling is not supported");
     CImmDrawContext& drawContext = pGLContext->GetImmDrawContext();
-    drawContext.SetCullFaceDir((mode == GL_FRONT) ? 1 : -1);
+    drawContext.SetCullFaceDir((mode == GL_BACK) ? 1 : -1);
 }
 
 void glColorMask(GLboolean r_enabled, GLboolean g_enabled,
