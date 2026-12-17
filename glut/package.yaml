@@ -1,0 +1,14 @@
+name: ps2glut
+origin: port:ps2gl
+tier: world
+license: LGPL-2.1-only
+
+# world: a GLUT layer over ps2gl (window, pads, font), built by the
+# ps2gl CMake project from glut/.
+artifacts:
+  - kind: library
+    target: [ee]
+    include_dirs: [include]
+    headers: [ps2gl, ps2stuff, pad]
+    links: [ps2gl, ps2stuff, pad]
+    lib: lib/libps2glut.a
