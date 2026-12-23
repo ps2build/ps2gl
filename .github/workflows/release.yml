@@ -82,14 +82,14 @@ jobs:
           private-key: ${{ secrets.DISPATCH_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: api-docs
-          permission-contents: write
+          permission-actions: write
 
       - name: Update API docs
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ steps.dispatch-token.outputs.token }}
         run: |
-          gh api repos/ps2build/api-docs/dispatches \
-            -f event_type=docs-released \
-            -f 'client_payload[repo]=ps2gl' \
-            -f "client_payload[tag]=$GITHUB_REF_NAME"
+          gh api repos/ps2build/api-docs/actions/workflows/build.yml/dispatches \
+            -f ref=main \
+            -f 'inputs[repo]=ps2gl' \
+            -f "inputs[tag]=$GITHUB_REF_NAME"
